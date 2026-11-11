@@ -1,14 +1,32 @@
 # 构建产物
+build/
 entry/build/
+entry/.test/
 *.hap
 *.app
 oh_modules/
 .hvigor/
+.cxx/
+
+# 测试与覆盖率报告
+test-result/
+coverage/
+*.lcov
 
 # IDE本地配置
 .idea/
+local.properties
 .local.properties
 build-profile.local.json5
+*.iml
+
+# 签名材料（切勿提交）
+*.p12
+*.cer
+*.p7b
+*.keystore
+signature/
 
 # 系统文件
 .DS_Store
+Thumbs.db

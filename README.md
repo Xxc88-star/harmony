@@ -1,11 +1,94 @@
 # 迷雾档案 — 校园线索推理与多结局探索 App
+
 HarmonyOS Next ArkTS + ArkUI 单机剧情推理实训项目
-> 单人独立开发，无后端，Preferences本地存档
+> 单人独立开发，无后端，Preferences 本地存档
 
 ## 项目特性
-- 3个可探索校园场景、12个事件节点、6条线索、2种结局
-- 线索板、对话分支、条件选项、本地存档读档
+
+- 3 个可探索校园场景（教学楼走廊 / 图书馆 / 操场看台）、7 个调查点位、12 个事件节点、6 条线索、2 种结局
+- 线索板、对话分支、条件选项（不足时置灰并提示缺什么）、本地存档读档
+- 剧情走向由玩家状态（已收集线索、已触发事件、历史选择）决定，而非简单页面跳转
 - 软件需求说明书：[软件需求说明书.docx](./软件需求说明书.docx)
 
 ### 技术栈
-HarmonyOS Next、ArkTS、ArkUI、Preferences状态持久化
+
+HarmonyOS Next、ArkTS、ArkUI、Preferences 状态持久化、@Observed / @ObjectLink 状态管理
+
+## 目录结构
+
+```
+entry/src/main/ets/
+├── model/                 静态配置层（无平台依赖，可被单测直接引用）
+│   ├── GameEnums.ets      场景 / 事件 / 线索 / 结局 / 阶段枚举
+│   ├── GameState.ets      @Observed 全局状态 + 存档快照（Set/Map <-> JSON 互转）
+│   ├── ConfigModels.ets   ClueInfo / EventInfo / OptionRule 等配置模型
+│   ├── StoryConfig.ets    剧情、线索、事件、结局文案
+│   └── GameConstants.ets  存档键、选项 ID、关键线索等常量表
+├── service/               业务层（纯逻辑，与 UI 解耦）
+│   ├── ClueService.ets    线索校验与拾取
+│   ├── EventService.ets   事件驱动、条件过滤、选择记录、事件结算
+│   ├── EndingJudgeService.ets  推理校验与结局判定（核心）
+│   └── GameSaveManager.ets     Preferences 存档封装（含损坏容错）
+├── store/GameStore.ets    全局状态单例：页面共享同一份 GameState
+├── viewmodel/             ClueVM（@Observed）/ DialogVM / PointVM
+├── components/            StoryText 剧情文本、ClueCard 线索卡片、DialogPopup 对话弹窗
+├── pages/                 首页 / 场景 / 线索板 / 推理 / 结局
+└── utils/                 Theme 色板、Logger、Nav 路由封装
+```
+
+分层关系：`pages` → `store` → `service` → `model`，UI 只消费 ViewModel 与状态镜像，判定逻辑全部收敛在 service 层，便于单元测试。
+
+## 运行方式
+
+1. 用 DevEco Studio 打开本目录（工程根目录）。
+2. 选择 `entry` 模块，设备选择 HarmonyOS 模拟器或真机，点击 Run。
+3. 首次运行需在 `File > Project Structure > Signing Configs` 勾选自动签名。
+
+已通过命令行构建验证：
+
+```bash
+hvigorw --mode module -p product=default -p module=entry@default assembleHap
+# BUILD SUCCESSFUL，产物：entry/build/default/outputs/default/entry-default-unsigned.hap
+```
+
+## 单元测试
+
+测试位于 `entry/src/test`，覆盖结局判定与线索校验（对应说明书 6.1 用例 1~3）：
+
+```bash
+hvigorw --mode module -p product=default -p module=entry@default test
+```
+
+| 用例 | 断言 |
+| --- | --- |
+| 集齐 A、B、F 且选择人为破坏 | `judge() === TRUTH` |
+| 缺少线索 F、选择同样指向人为破坏 | `judge() === MISUNDERSTAND` |
+| 未收集任何线索进入推理页 | 真相选项置灰、意外选项可用、结论提示缺少线索 |
+| 重复拾取同一条线索 | 只记一次，`count()` 不重复累加 |
+| 套话路线 / 直接质问路线 | 杂物箱分别发放 D+E+F 与仅 D |
+| 持有线索 B 时访问管理员 | 隐藏对话被解锁（对话条数变多） |
+| 提交最终抉择 | 归档标记、结局类型、ENDING_JUDGE 事件均正确 |
+
+结果可用 DevEco 的 Test 面板或 `entry/.test/default/outputs/test/reports/index.html`（覆盖率报告）查看。
+
+## 剧情与分支速查
+
+| 线索 | 位置 | 拿到它的条件 |
+| --- | --- | --- |
+| A 窗台上的橡胶碎片 | 教学楼走廊 · 窗台 | 直接调查 |
+| B 图书馆借阅登记单 | 图书馆 · 阅览桌 | 直接调查 |
+| C 管理员值班记录 | 图书馆 · 管理员柜台 | 先与管理员对话，再调查柜台 |
+| D 看台遗留耳机 | 操场看台 · 杂物箱 | 直接调查 |
+| E 涂改过的便签纸 | 操场看台 · 杂物箱 | 储物柜处选择「先不急着问，和他聊聊」（套话） |
+| F 广播站备用钥匙 | 操场看台 · 杂物箱 | 先拿到 E（链式解锁） |
+
+- **真相结局**：A + B + F + 最终选择「人为破坏」
+- **误会结局**：缺少 A/B/F 任意一条（此时「人为破坏」置灰），或选择「设备意外损坏」
+
+## 存档
+
+- Preferences 文件：`mystery_archive_store`，键：`game_save_v1`
+- 保存内容：当前场景、阶段、已收集线索、已触发事件、选择记录、通关标记、结局类型
+- 每次拾取线索 / 做出选择 / 触发事件 / 切换场景后自动存档；退到后台时补存一次
+- `Set` / `Map` 不能直接 JSON 序列化，写入前转数组与字面量对象，读取时还原
+- 存档损坏或字段缺失时按空存档处理，应用不崩溃
