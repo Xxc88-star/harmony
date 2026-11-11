@@ -10,6 +10,8 @@ HarmonyOS Next ArkTS + ArkUI 单机剧情推理实训项目
 - 剧情走向由玩家状态（已收集线索、已触发事件、历史选择）决定，而非简单页面跳转
 - 软件需求说明书：[软件需求说明书.docx](./软件需求说明书.docx)
 
+> 同仓库 `web/` 目录提供一份**纯前端网页版**，剧情与判定逻辑与本 App 完全一致，浏览器直接打开即可游玩；布局自适应手机、平板与桌面（宽屏自动双列），详见 [web/README.md](./web/README.md)。
+
 ### 技术栈
 
 HarmonyOS Next、ArkTS、ArkUI、Preferences 状态持久化、@Observed / @ObjectLink 状态管理
