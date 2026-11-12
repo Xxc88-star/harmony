@@ -14,6 +14,7 @@ import { Theme } from '../utils/Theme';
 struct Index {
   @State private hasSave: boolean = false;
   @State private showIntro: boolean = false;
+  @State private showResetConfirm: boolean = false;
   private store: GameStore = GameStore.get();
 
   aboutToAppear(): void {
@@ -31,7 +32,17 @@ struct Index {
     this.hasSave = this.store.hasSave;
   }
 
+  /** 已有存档时先确认，避免一键覆盖玩家进度 */
+  private requestNewGame(): void {
+    if (this.store.hasSave) {
+      this.showResetConfirm = true;
+      return;
+    }
+    this.startNewGame();
+  }
+
   private startNewGame(): void {
+    this.showResetConfirm = false;
     this.store.newGame();
     Nav.push(this.getUIContext(), 'pages/ScenePage');
   }
@@ -96,7 +107,7 @@ struct Index {
 
         Column() {
           this.PrimaryButton('开始新游戏', true, (): void => {
-            this.startNewGame();
+            this.requestNewGame();
           })
 
           this.GhostButton(this.hasSave ? '继续调查' : '继续调查（暂无存档）', this.hasSave, (): void => {
@@ -122,6 +133,10 @@ struct Index {
       if (this.showIntro) {
         this.IntroPanel()
       }
+
+      if (this.showResetConfirm) {
+        this.ResetConfirmPanel()
+      }
     }
     .width('100%')
     .height('100%')
@@ -134,14 +149,14 @@ struct Index {
       Text(label)
         .fontSize(16)
         .fontWeight(FontWeight.Medium)
-        .fontColor(enabled ? '#15110A' : Theme.TEXT_DIM)
+        .fontColor(enabled ? Theme.TEXT_ON_ACCENT : Theme.TEXT_DIM)
         .letterSpacing(1)
     }
     .width('100%')
     .height(52)
     .justifyContent(FlexAlign.Center)
     .borderRadius(14)
-    .backgroundColor(enabled ? Theme.ACCENT : '#1B2431')
+    .backgroundColor(enabled ? Theme.ACCENT : Theme.CONTROL_OFF)
     .margin({ bottom: 12 })
     .onClick(() => {
       if (enabled) {
@@ -195,7 +210,7 @@ struct Index {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor('#D9060910')
+      .backgroundColor(Theme.OVERLAY)
       .onClick(() => {
         this.showIntro = false;
       })
@@ -234,7 +249,7 @@ struct Index {
         Row() {
           Text('知道了')
             .fontSize(14)
-            .fontColor('#15110A')
+            .fontColor(Theme.TEXT_ON_ACCENT)
         }
         .width('100%')
         .height(46)
@@ -244,6 +259,82 @@ struct Index {
         .margin({ top: 8 })
         .onClick(() => {
           this.showIntro = false;
+        })
+      }
+      .width('88%')
+      .padding(22)
+      .borderRadius(18)
+      .backgroundColor(Theme.BG_SOFT)
+      .border({ width: 1, color: Theme.LINE })
+      .hitTestBehavior(HitTestMode.Default)
+      .transition(TransitionEffect.OPACITY.animation({ duration: 180 })
+        .combine(TransitionEffect.scale({ x: 0.94, y: 0.94 }).animation({ duration: 180 })))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 覆盖存档前的二次确认（模块 1：开始新游戏会清空全部状态） */
+  @Builder
+  ResetConfirmPanel() {
+    Stack() {
+      Column() {
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(Theme.OVERLAY)
+      .onClick(() => {
+        this.showResetConfirm = false;
+      })
+
+      Column() {
+        Text('已有存档')
+          .fontSize(11)
+          .letterSpacing(3)
+          .fontColor(Theme.DANGER)
+          .width('100%')
+
+        Text('重新开始会清空进度')
+          .fontSize(19)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .margin({ top: 12 })
+          .width('100%')
+
+        Text('当前存档里的线索、选择记录与场景进度都会被删除，且无法恢复。想保留进度，请选择「继续调查」。')
+          .fontSize(13)
+          .lineHeight(22)
+          .fontColor(Theme.TEXT_SUB)
+          .margin({ top: 10 })
+          .width('100%')
+
+        Row() {
+          Text('清空并重新开始')
+            .fontSize(14)
+            .fontColor(Theme.DANGER)
+        }
+        .width('100%')
+        .height(46)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(12)
+        .backgroundColor(Theme.CARD)
+        .border({ width: 1, color: Theme.DANGER })
+        .margin({ top: 20 })
+        .onClick(() => {
+          this.startNewGame();
+        })
+
+        Row() {
+          Text('取消')
+            .fontSize(14)
+            .fontColor(Theme.TEXT_SUB)
+        }
+        .width('100%')
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .margin({ top: 6 })
+        .onClick(() => {
+          this.showResetConfirm = false;
         })
       }
       .width('88%')

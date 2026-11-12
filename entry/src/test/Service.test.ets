@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { ClueId, EndingType, EventId } from '../main/ets/model/GameEnums';
-import { GameState } from '../main/ets/model/GameState';
+import { ClueId, EndingType, EventId, GameStage, SceneId } from '../main/ets/model/GameEnums';
+import { GameState, SaveSnapshot } from '../main/ets/model/GameState';
 import { OptionIds } from '../main/ets/model/GameConstants';
 import { findEvent } from '../main/ets/model/StoryConfig';
 import { EventInfo, OptionRule, PointInfo } from '../main/ets/model/ConfigModels';
@@ -177,6 +177,124 @@ export default function serviceTest() {
       expect(state.isFinished).assertTrue();
       expect(state.lastEnding).assertEqual(EndingType.TRUTH);
       expect(state.triggeredEvents.has(EventId.ENDING_JUDGE)).assertTrue();
+    });
+
+    it('先探杂物箱、后回储物柜套话，仍能补齐便签纸与备用钥匙', 0, () => {
+      const state: GameState = new GameState();
+      const event: EventInfo | undefined = findEvent(EventId.PLAY_BOX);
+      expect(event === undefined).assertFalse();
+      if (event !== undefined) {
+        // 第一次调查：选择尚未做出，事件挂起、不标记完成
+        const first: EventResult = EventService.finishEvent(state, event);
+        expect(first.deferred).assertTrue();
+        expect(state.triggeredEvents.has(EventId.PLAY_BOX)).assertFalse();
+        expect(ClueService.hasClue(state, ClueId.CLUE_D)).assertTrue();
+        expect(ClueService.hasClue(state, ClueId.CLUE_F)).assertFalse();
+
+        // 点位仍可再次进入
+        const point: PointInfo = {
+          id: 'p_play_box', name: '杂物箱', brief: '', eventIds: [EventId.PLAY_BOX]
+        };
+        expect(EventService.nextInteractionOf(state, point)).assertEqual(EventId.PLAY_BOX);
+
+        // 回走廊套话后再来，链式条件补齐
+        state.selectRecord.set(EventId.HALL_LOCKER, OptionIds.LOCKER_PROBE);
+        const second: EventResult = EventService.finishEvent(state, event);
+        expect(second.deferred).assertFalse();
+        expect(ClueService.hasClue(state, ClueId.CLUE_E)).assertTrue();
+        expect(ClueService.hasClue(state, ClueId.CLUE_F)).assertTrue();
+        expect(state.triggeredEvents.has(EventId.PLAY_BOX)).assertTrue();
+        expect(EventService.nextEventOf(state, point) === undefined).assertTrue();
+      }
+    });
+
+    it('直接质问属于已做的相反选择，E/F 永久错过且事件正常完成', 0, () => {
+      const state: GameState = new GameState();
+      state.selectRecord.set(EventId.HALL_LOCKER, OptionIds.LOCKER_CONFRONT);
+      const event: EventInfo | undefined = findEvent(EventId.PLAY_BOX);
+      if (event !== undefined) {
+        const result: EventResult = EventService.finishEvent(state, event);
+        expect(result.deferred).assertFalse();
+        expect(state.triggeredEvents.has(EventId.PLAY_BOX)).assertTrue();
+        expect(ClueService.hasClue(state, ClueId.CLUE_F)).assertFalse();
+      }
+    });
+
+    it('管理员对话完成后仍可再次进入（可重访事件）', 0, () => {
+      const state: GameState = new GameState();
+      const point: PointInfo = {
+        id: 'p_lib_counter', name: '管理员柜台', brief: '',
+        eventIds: [EventId.LIB_ADMIN, EventId.LIB_COUNTER]
+      };
+      state.triggeredEvents.add(EventId.LIB_ADMIN);
+      state.triggeredEvents.add(EventId.LIB_COUNTER);
+      expect(EventService.pointFinished(state, point)).assertTrue();
+      expect(EventService.nextEventOf(state, point) === undefined).assertTrue();
+      expect(EventService.nextInteractionOf(state, point)).assertEqual(EventId.LIB_ADMIN);
+      const admin: EventInfo | undefined = findEvent(EventId.LIB_ADMIN);
+      expect(admin === undefined ? false : admin.repeatable === true).assertTrue();
+    });
+
+    it('看台追问细节后，杂物箱会多出一条推理旁白', 0, () => {
+      const state: GameState = new GameState();
+      const event: EventInfo | undefined = findEvent(EventId.PLAY_BOX);
+      if (event !== undefined) {
+        const before: number = EventService.buildDialogues(state, event).length;
+        state.selectRecord.set(EventId.PLAY_STEP, OptionIds.STEP_DETAIL);
+        const after: number = EventService.buildDialogues(state, event).length;
+        expect(after > before).assertTrue();
+      }
+    });
+  });
+
+  describe('GameState 存档序列化', () => {
+    it('快照往返后场景、阶段、线索、选择与结局全部还原', 0, () => {
+      const state: GameState = new GameState();
+      state.currentScene = SceneId.PLAYGROUND;
+      state.stage = GameStage.REASONING;
+      state.collectedClues.add(ClueId.CLUE_A);
+      state.collectedClues.add(ClueId.CLUE_F);
+      state.triggeredEvents.add(EventId.HALL_WINDOW);
+      state.selectRecord.set(EventId.HALL_LOCKER, OptionIds.LOCKER_PROBE);
+      state.isFinished = true;
+      state.lastEnding = EndingType.TRUTH;
+
+      const restored: GameState = GameState.fromSnapshot(state.toSnapshot());
+      expect(restored.currentScene).assertEqual(SceneId.PLAYGROUND);
+      expect(restored.stage).assertEqual(GameStage.REASONING);
+      expect(restored.collectedClues.size).assertEqual(2);
+      expect(ClueService.hasClue(restored, ClueId.CLUE_A)).assertTrue();
+      expect(restored.triggeredEvents.has(EventId.HALL_WINDOW)).assertTrue();
+      expect(restored.selectRecord.get(EventId.HALL_LOCKER)).assertEqual(OptionIds.LOCKER_PROBE);
+      expect(restored.isFinished).assertTrue();
+      expect(restored.lastEnding).assertEqual(EndingType.TRUTH);
+    });
+
+    it('字段缺失或非法的快照降级为空存档，不抛异常', 0, () => {
+      const snap: SaveSnapshot = new SaveSnapshot();
+      snap.currentScene = 'nowhere';
+      snap.stage = 99;
+      snap.collectedClues = ['c01', '', 'not-a-clue'];
+      snap.triggeredEvents = [];
+      snap.selectRecord = {};
+      snap.lastEnding = 'unknown';
+
+      const restored: GameState = GameState.fromSnapshot(snap);
+      expect(restored.currentScene).assertEqual(SceneId.HALL);
+      expect(restored.stage).assertEqual(GameStage.INIT);
+      // 空字符串与非法 ID 不会被识别为合法线索以外的字段，只保留非空字符串
+      expect(restored.collectedClues.size).assertEqual(2);
+      expect(restored.collectedClues.has('')).assertFalse();
+      expect(restored.isFinished).assertFalse();
+      expect(restored.lastEnding === undefined).assertTrue();
+    });
+
+    it('空快照等价于新游戏', 0, () => {
+      const restored: GameState = GameState.fromSnapshot(new SaveSnapshot());
+      expect(restored.collectedClues.size).assertEqual(0);
+      expect(restored.triggeredEvents.size).assertEqual(0);
+      expect(restored.selectRecord.size).assertEqual(0);
+      expect(restored.stage).assertEqual(GameStage.INIT);
     });
   });
 }

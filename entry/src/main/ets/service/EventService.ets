@@ -11,6 +11,8 @@ export class EventResult {
   missedHints: string[] = [];
   stageChanged: boolean = false;
   isNewlyTriggered: boolean = false;
+  /** 因前置选择尚未做出而暂未完成：事件不计入已触发，玩家可回到该点位再次调查 */
+  deferred: boolean = false;
 }
 
 /**
@@ -31,6 +33,30 @@ export class EventService {
   /** 点位是否已调查完 */
   static pointFinished(state: GameState, point: PointInfo): boolean {
     return EventService.nextEventOf(state, point) === undefined;
+  }
+
+  /**
+   * 点位下一次可交互的事件：
+   * 优先未触发的事件；全部触发后，若点位下有 repeatable 事件则允许再次进入对话。
+   * 这样「先拿到线索 B、再回去问管理员」才拿得到隐藏对话（说明书 6.2）。
+   */
+  static nextInteractionOf(state: GameState, point: PointInfo): EventId | undefined {
+    const next: EventId | undefined = EventService.nextEventOf(state, point);
+    if (next !== undefined) {
+      return next;
+    }
+    for (const id of point.eventIds) {
+      const info: EventInfo | undefined = findEvent(id);
+      if (info !== undefined && info.repeatable === true) {
+        return id;
+      }
+    }
+    return undefined;
+  }
+
+  /** 该事件是否为「已完成但可再次进入」的复访 */
+  static isRevisit(state: GameState, eventId: EventId): boolean {
+    return state.triggeredEvents.has(eventId);
   }
 
   /** 已完成调查的点位数量（结局页统计用） */
@@ -161,14 +187,40 @@ export class EventService {
     return EventService.choiceSatisfied(state, grant.requireChoice);
   }
 
+  /** 某个前置选择是否还没有做过（区别于「做过但选了别的」） */
+  private static choicePending(state: GameState, condition: ChoiceCondition | undefined): boolean {
+    if (condition === undefined) {
+      return false;
+    }
+    return !state.selectRecord.has(condition.event);
+  }
+
+  /**
+   * 该线索是否处于「只差玩家还没做出某个选择」的等待状态。
+   *
+   * 这类线索不能被当成永久错过来处理：玩家若先去了杂物箱、之后才回走廊与陈默套话，
+   * 仍然应该拿得到便签纸与备用钥匙。因此事件结算时先挂起，等玩家回来再发。
+   * 反之，玩家已经做了相反的选择（例如直接质问），则按「线索永远消失」处理。
+   */
+  static grantPending(state: GameState, grant: ClueGrant): boolean {
+    if (state.collectedClues.has(grant.clue)) {
+      return false;
+    }
+    if (!EventService.choicePending(state, grant.requireChoice)) {
+      return false;
+    }
+    return EventService.cluesSatisfied(state, grant.requireClues)
+      && EventService.eventsSatisfied(state, grant.requireEvents);
+  }
+
   /**
    * 事件结算：标记已触发 -> 按条件发放线索 -> 推进阶段。
    * 按 grants 数组顺序结算，因此「先拿 E 再拿 F」这类链式条件可以成立。
+   * 若存在「等待玩家做选择」的线索，则本次不标记完成，允许回到该点位再次调查。
    */
   static finishEvent(state: GameState, info: EventInfo): EventResult {
     const result: EventResult = new EventResult();
     result.isNewlyTriggered = !state.triggeredEvents.has(info.id);
-    state.triggeredEvents.add(info.id);
 
     const grants: ClueGrant[] | undefined = info.grants;
     if (grants !== undefined) {
@@ -177,10 +229,19 @@ export class EventService {
           if (ClueService.collectClue(state, grant.clue)) {
             result.grantedClueIds.push(grant.clue);
           }
+        } else if (EventService.grantPending(state, grant)) {
+          result.deferred = true;
+          if (grant.failText !== undefined) {
+            result.missedHints.push(grant.failText);
+          }
         } else if (grant.failText !== undefined) {
           result.missedHints.push(grant.failText);
         }
       }
+    }
+
+    if (!result.deferred) {
+      state.triggeredEvents.add(info.id);
     }
 
     if (info.id === EventId.EVENT_START && state.stage === GameStage.INIT) {

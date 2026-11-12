@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { EndingType, endingName } from '../model/GameEnums';
 import { EndingText } from '../model/ConfigModels';
-import { KEY_CLUES } from '../model/GameConstants';
+import { GameConstants, KEY_CLUES } from '../model/GameConstants';
 import { totalPointCount, endingText } from '../model/StoryConfig';
 import { GameStore } from '../store/GameStore';
 import { ClueService } from '../service/ClueService';
@@ -40,7 +40,7 @@ struct EndingPage {
     this.subtitle = text.subtitle;
     this.paragraphs = text.paragraphs;
     this.isTruth = ending === EndingType.TRUTH;
-    this.clueText = ClueService.count(this.store.state) + ' / 6';
+    this.clueText = ClueService.count(this.store.state) + ' / ' + GameConstants.TOTAL_CLUES;
     this.keyText = (KEY_CLUES.length - this.missingKeyCount()) + ' / ' + KEY_CLUES.length;
     this.pointText = EventService.completedPointCount(this.store.state) + ' / ' + totalPointCount();
   }
@@ -129,7 +129,7 @@ struct EndingPage {
             Text('重新开局')
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
-              .fontColor('#15110A')
+              .fontColor(Theme.TEXT_ON_ACCENT)
           }
           .width('100%')
           .height(50)

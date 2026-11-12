@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { EventId, GameStage, SceneId, clueLabel, sceneName, stageName } from '../model/GameEnums';
-import { ClueInfo, DialogueLine, EventInfo, PointInfo, SceneInfo } from '../model/ConfigModels';
+import { ClueInfo, DialogueLine, EventInfo, OptionRule, PointInfo, SceneInfo } from '../model/ConfigModels';
 import { SCENES, findClue, findEvent, findScene, totalPointCount } from '../model/StoryConfig';
 import { GameConstants } from '../model/GameConstants';
 import { GameState } from '../model/GameState';
@@ -38,6 +38,10 @@ struct ScenePage {
   private queue: DialogueLine[] = [];
   private lineIndex: number = 0;
   private answered: boolean = false;
+  /** 线索弹窗关闭后要补的提示（暂未查完 / 漏掉的线索） */
+  private pendingTip: string = '';
+  /** 场景切换的淡出定时器，页面销毁时需要清理 */
+  private sceneTimer: number = -1;
 
   aboutToAppear(): void {
     const ctx: common.Context = getContext(this) as common.Context;
@@ -45,6 +49,13 @@ struct ScenePage {
     this.currentScene = this.store.state.currentScene;
     this.refresh();
     this.playPrologueIfNeeded();
+  }
+
+  aboutToDisappear(): void {
+    if (this.sceneTimer !== -1) {
+      clearTimeout(this.sceneTimer);
+      this.sceneTimer = -1;
+    }
   }
 
   /** 从线索板 / 推理页返回时刷新状态条与点位 */
@@ -75,15 +86,18 @@ struct ScenePage {
 
     const pointList: PointVM[] = [];
     for (const point of scene.points) {
-      const next: EventId | undefined = EventService.nextEventOf(state, point);
-      const done: boolean = next === undefined;
+      const next: EventId | undefined = EventService.nextInteractionOf(state, point);
+      const finished: boolean = EventService.pointFinished(state, point);
       let status: string = '待调查';
-      if (done) {
+      if (finished && next !== undefined) {
+        status = '可再次对话';
+      } else if (finished) {
         status = '已调查';
       } else if (state.triggeredEvents.has(point.eventIds[0])) {
         status = '可继续调查';
       }
-      pointList.push(new PointVM(point.id, point.name, point.brief, status, done, !done));
+      // 还有可交互事件的点位保持「未完成」外观，避免玩家误以为没法再点
+      pointList.push(new PointVM(point.id, point.name, point.brief, status, next === undefined, next !== undefined));
     }
     this.points = pointList;
   }
@@ -103,7 +117,8 @@ struct ScenePage {
     animateTo({ duration: 110, curve: Curve.EaseIn }, () => {
       this.contentOpacity = 0;
     });
-    setTimeout(() => {
+    this.sceneTimer = setTimeout(() => {
+      this.sceneTimer = -1;
       this.currentScene = id;
       EventService.moveToScene(this.store.state, id);
       this.store.save();
@@ -134,7 +149,7 @@ struct ScenePage {
     if (point === undefined) {
       return;
     }
-    const next: EventId | undefined = EventService.nextEventOf(this.store.state, point);
+    const next: EventId | undefined = EventService.nextInteractionOf(this.store.state, point);
     if (next === undefined) {
       this.toast('这里已经调查完了');
       return;
@@ -162,7 +177,18 @@ struct ScenePage {
   private showLine(index: number): void {
     const line: DialogueLine = this.queue[index];
     this.dialog.showLine(line.speaker, line.text);
-    this.dialog.tapHint = index === this.queue.length - 1 ? '轻触继续' : '轻触继续';
+    const isLast: boolean = index === this.queue.length - 1;
+    this.dialog.tapHint = isLast && this.hasPendingOptions() ? '轻触查看选择' : '轻触继续';
+  }
+
+  /** 当前事件是否还有待玩家做出的选择 */
+  private hasPendingOptions(): boolean {
+    const info: EventInfo | undefined = this.currentEvent;
+    if (info === undefined || this.answered) {
+      return false;
+    }
+    const rules: OptionRule[] = EventService.visibleOptions(this.store.state, info);
+    return rules.length > 0;
   }
 
   private advance(): void {
@@ -243,6 +269,14 @@ struct ScenePage {
     this.answered = false;
     this.refresh();
 
+    // 前置选择还没做：点位保持可再次调查，并提示玩家先弄清别的线索
+    let tip: string = '';
+    if (result.deferred) {
+      tip = '这个点位还没查完：有些线索要等你弄清别人在隐瞒什么，才会露出来。';
+    } else if (result.missedHints.length > 0) {
+      tip = result.missedHints[0];
+    }
+
     if (result.grantedClueIds.length > 0) {
       const picked: ClueInfo[] = [];
       for (const id of result.grantedClueIds) {
@@ -252,9 +286,19 @@ struct ScenePage {
         }
       }
       this.pickupClues = picked;
+      this.pendingTip = tip;
       this.pickupVisible = true;
-    } else if (result.missedHints.length > 0) {
-      this.toast(result.missedHints[0]);
+    } else if (tip.length > 0) {
+      this.toast(tip);
+    }
+  }
+
+  /** 关闭线索入档弹窗：补上结算时被弹窗挡住的那句提示 */
+  private closePickup(): void {
+    this.pickupVisible = false;
+    if (this.pendingTip.length > 0) {
+      this.toast(this.pendingTip);
+      this.pendingTip = '';
     }
   }
 
@@ -379,7 +423,7 @@ struct ScenePage {
             .margin({ top: 4 })
           Divider()
             .width(18)
-            .color(tab.active ? Theme.ACCENT : '#00000000')
+            .color(tab.active ? Theme.ACCENT : Theme.TRANSPARENT)
             .margin({ top: 7 })
         }
         .layoutWeight(1)
@@ -462,7 +506,7 @@ struct ScenePage {
         .width('100%')
         .padding(16)
         .borderRadius(14)
-        .backgroundColor(point.done ? '#11161F' : Theme.CARD)
+        .backgroundColor(point.done ? Theme.CARD_DONE : Theme.CARD)
         .border({ width: 1, color: point.done ? Theme.LINE_SOFT : Theme.LINE })
         .margin({ bottom: 10 })
         .onClick(() => {
@@ -496,7 +540,7 @@ struct ScenePage {
         Text('进入推理')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .fontColor('#15110A')
+          .fontColor(Theme.TEXT_ON_ACCENT)
       }
       .layoutWeight(1)
       .height(48)
@@ -519,9 +563,9 @@ struct ScenePage {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor('#D9060910')
+      .backgroundColor(Theme.OVERLAY)
       .onClick(() => {
-        this.pickupVisible = false;
+        this.closePickup();
       })
 
       Column() {
@@ -571,7 +615,7 @@ struct ScenePage {
         Row() {
           Text('收下线索')
             .fontSize(14)
-            .fontColor('#15110A')
+            .fontColor(Theme.TEXT_ON_ACCENT)
         }
         .width('100%')
         .height(46)
@@ -580,7 +624,7 @@ struct ScenePage {
         .backgroundColor(Theme.ACCENT)
         .margin({ top: 18 })
         .onClick(() => {
-          this.pickupVisible = false;
+          this.closePickup();
         })
       }
       .width('88%')

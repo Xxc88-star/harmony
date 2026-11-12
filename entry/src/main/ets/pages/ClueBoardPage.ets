@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { clueLabel, sceneName } from '../model/GameEnums';
 import { ClueInfo } from '../model/ConfigModels';
 import { CLUES } from '../model/StoryConfig';
-import { GameConstants } from '../model/GameConstants';
+import { GameConstants, KEY_CLUES } from '../model/GameConstants';
 import { GameState } from '../model/GameState';
 import { GameStore } from '../store/GameStore';
 import { ClueService } from '../service/ClueService';
@@ -68,7 +68,7 @@ struct ClueBoardPage {
             .fontWeight(FontWeight.Medium)
             .fontColor(Theme.TEXT)
           Text('已收集 ' + this.collectedCount + ' / ' + GameConstants.TOTAL_CLUES
-            + ' · 关键线索 ' + this.keyCount + ' / 3')
+            + ' · 关键线索 ' + this.keyCount + ' / ' + KEY_CLUES.length)
             .fontSize(10)
             .fontColor(Theme.TEXT_DIM)
             .margin({ top: 3 })

@@ -89,6 +89,11 @@ export interface EventInfo {
   dialogues: DialogueLine[];
   options?: OptionRule[];
   grants?: ClueGrant[];
+  /**
+   * 完成后是否允许再次进入对话。
+   * 用于「拿到新线索后回来找 NPC 复述」这类场景（说明书 6.2：获取线索 B 后可再次询问管理员）。
+   */
+  repeatable?: boolean;
 }
 
 /** 结局文本配置 */

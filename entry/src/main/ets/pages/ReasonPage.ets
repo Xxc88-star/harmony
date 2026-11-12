@@ -158,7 +158,7 @@ struct ReasonPage {
             .width('100%')
             .padding(14)
             .borderRadius(12)
-            .backgroundColor(row.collected ? Theme.CARD : '#10151D')
+            .backgroundColor(row.collected ? Theme.CARD : Theme.CARD_LOCKED)
             .border({ width: 1, color: row.collected ? Theme.LINE : Theme.LINE_SOFT })
             .margin({ bottom: 10 })
           }, (row: KeyClueRowVM) => row.label + '_' + row.collected)
@@ -242,13 +242,13 @@ struct ReasonPage {
             Text('提交推理')
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.canSubmit ? '#15110A' : Theme.TEXT_DIM)
+              .fontColor(this.canSubmit ? Theme.TEXT_ON_ACCENT : Theme.TEXT_DIM)
           }
           .width('100%')
           .height(50)
           .justifyContent(FlexAlign.Center)
           .borderRadius(13)
-          .backgroundColor(this.canSubmit ? Theme.ACCENT : '#1B2431')
+          .backgroundColor(this.canSubmit ? Theme.ACCENT : Theme.CONTROL_OFF)
           .margin({ top: 12, bottom: 24 })
           .onClick(() => {
             this.submit();

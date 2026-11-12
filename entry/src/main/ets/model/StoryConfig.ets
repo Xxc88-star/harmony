@@ -234,6 +234,8 @@ export const EVENTS: EventInfo[] = [
     id: EventId.LIB_ADMIN,
     title: '管理员的柜台',
     pointId: 'p_lib_counter',
+    /** 拿到新线索后可以回来再问一次（说明书 6.2） */
+    repeatable: true,
     dialogues: [
       { speaker: '王老师', text: '同学，这里不能吃东西……哦，是你。查什么呢？' },
       { speaker: '你', text: '想问问，最近有没有人来借录音、剪辑方面的书。' },
@@ -296,7 +298,12 @@ export const EVENTS: EventInfo[] = [
     dialogues: [
       { speaker: NARRATOR, text: '杂物箱没锁。铁皮盖子一掀，尘土腾起来，白灰扑了你一裤脚。' },
       { speaker: NARRATOR, text: '最上面是一副旧耳机，左耳断线，线上缠着一小段黑色胶带——你在广播站门口见过它。' },
-      { speaker: NARRATOR, text: '耳机下面还压着东西。箱子底下有一道被反复摩擦的痕迹，像是有人在这里翻找过什么。' }
+      { speaker: NARRATOR, text: '耳机下面还压着东西。箱子底下有一道被反复摩擦的痕迹，像是有人在这里翻找过什么。' },
+      {
+        speaker: '你',
+        text: '（张野说他看见那人站起来时右手一直护着口袋、鞋底沾着白灰——箱子底下这道痕迹，正好是一个蹲着的人反复翻找留下的。）',
+        requireChoice: { event: EventId.PLAY_STEP, optionId: OptionIds.STEP_DETAIL }
+      }
     ],
     grants: [
       {

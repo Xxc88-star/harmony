@@ -29,4 +29,22 @@ export class Theme {
   static readonly DANGER: string = '#D8705F';
   /** 通过 / 已解锁 */
   static readonly OK: string = '#5FC9A0';
+  /** 强调色上的文字（深色） */
+  static readonly TEXT_ON_ACCENT: string = '#15110A';
+  /** 卡片底色的深色文字 */
+  static readonly TEXT_ON_LIGHT: string = '#12161F';
+  /** 置灰 / 锁定的卡片底色 */
+  static readonly CARD_LOCKED: string = '#10151D';
+  /** 已完成卡片的底色 */
+  static readonly CARD_DONE: string = '#11161F';
+  /** 不可用控件的底色 */
+  static readonly CONTROL_OFF: string = '#1B2431';
+  /** 弱底色的圆形标记 */
+  static readonly BADGE_SOFT: string = '#1B232F';
+  /** 遮罩层 */
+  static readonly OVERLAY: string = '#D9060910';
+  /** 阴影 */
+  static readonly SHADOW: string = '#80000000';
+  /** 全透明（用于隐藏分隔线） */
+  static readonly TRANSPARENT: string = '#00000000';
 }

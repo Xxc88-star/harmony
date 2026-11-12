@@ -16,12 +16,12 @@ export struct ClueCard {
         Text(this.vm.label)
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
-          .fontColor(this.vm.collected ? '#12161F' : Theme.TEXT_DIM)
+          .fontColor(this.vm.collected ? Theme.TEXT_ON_LIGHT : Theme.TEXT_DIM)
           .width(28)
           .height(28)
           .textAlign(TextAlign.Center)
           .borderRadius(14)
-          .backgroundColor(this.vm.collected ? Theme.ACCENT : '#1B232F')
+          .backgroundColor(this.vm.collected ? Theme.ACCENT : Theme.BADGE_SOFT)
 
         Column() {
           Row() {
@@ -75,7 +75,7 @@ export struct ClueCard {
     .width('100%')
     .padding(16)
     .borderRadius(14)
-    .backgroundColor(this.vm.collected ? Theme.CARD : '#10151D')
+    .backgroundColor(this.vm.collected ? Theme.CARD : Theme.CARD_LOCKED)
     .border({ width: 1, color: this.vm.collected ? Theme.LINE : Theme.LINE_SOFT })
     .margin({ bottom: 12 })
     .onClick(() => {

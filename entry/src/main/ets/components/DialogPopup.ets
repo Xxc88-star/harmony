@@ -22,7 +22,7 @@ export struct DialogPopup {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor('#D9060910')
+      .backgroundColor(Theme.OVERLAY)
       .onClick(() => {
         if (!this.vm.showOptions) {
           this.onAdvance();
@@ -69,7 +69,7 @@ export struct DialogPopup {
       .borderRadius(18)
       .backgroundColor(Theme.BG_SOFT)
       .border({ width: 1, color: Theme.LINE })
-      .shadow({ radius: 30, color: '#80000000', offsetY: 12 })
+      .shadow({ radius: 30, color: Theme.SHADOW, offsetY: 12 })
       .hitTestBehavior(HitTestMode.Default)
     }
     .width('100%')
@@ -101,7 +101,7 @@ export struct DialogPopup {
     .padding(14)
     .margin({ bottom: 10 })
     .borderRadius(12)
-    .backgroundColor(opt.enabled ? Theme.CARD : '#10151D')
+    .backgroundColor(opt.enabled ? Theme.CARD : Theme.CARD_LOCKED)
     .border({ width: 1, color: opt.enabled ? Theme.LINE : Theme.LINE_SOFT })
     .onClick(() => {
       this.onChoose(opt.id);
