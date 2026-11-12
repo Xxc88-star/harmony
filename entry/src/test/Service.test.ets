@@ -2,7 +2,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { ClueId, EndingType, EventId, GameStage, SceneId } from '../main/ets/model/GameEnums';
 import { GameState, SaveSnapshot } from '../main/ets/model/GameState';
 import { OptionIds } from '../main/ets/model/GameConstants';
-import { findEvent } from '../main/ets/model/StoryConfig';
+import { findEvent, findScene } from '../main/ets/model/StoryConfig';
 import { EventInfo, OptionRule, PointInfo } from '../main/ets/model/ConfigModels';
 import { ClueService } from '../main/ets/service/ClueService';
 import { EndingJudgeService } from '../main/ets/service/EndingJudgeService';
@@ -295,6 +295,56 @@ export default function serviceTest() {
       expect(restored.triggeredEvents.size).assertEqual(0);
       expect(restored.selectRecord.size).assertEqual(0);
       expect(restored.stage).assertEqual(GameStage.INIT);
+    });
+  });
+
+  describe('点位状态与重开本章', () => {
+    it('还没做相关选择时点位判定为「还没查完」，做过相反选择后不再挂起', 0, () => {
+      const play = findScene(SceneId.PLAYGROUND);
+      expect(play !== undefined).assertTrue();
+      if (play === undefined) {
+        return;
+      }
+      const box = play.points[play.points.length - 1];
+      const state: GameState = new GameState();
+      expect(EventService.pointDeferred(state, box)).assertTrue();
+
+      state.selectRecord.set(EventId.HALL_LOCKER, OptionIds.LOCKER_CONFRONT);
+      expect(EventService.pointDeferred(state, box)).assertFalse();
+    });
+
+    it('重开本章会连带退回依赖本章选择的下游点位，错过的线索可以重新拿到', 0, () => {
+      const hall = findScene(SceneId.HALL);
+      const play = findScene(SceneId.PLAYGROUND);
+      const locker = findEvent(EventId.HALL_LOCKER);
+      const box = findEvent(EventId.PLAY_BOX);
+      expect(hall !== undefined && play !== undefined && locker !== undefined && box !== undefined).assertTrue();
+      if (hall === undefined || play === undefined || locker === undefined || box === undefined) {
+        return;
+      }
+
+      // 玩家先「直接质问」再去杂物箱：只有线索 D，E/F 错过
+      const state: GameState = new GameState();
+      state.selectRecord.set(EventId.HALL_LOCKER, OptionIds.LOCKER_CONFRONT);
+      EventService.finishEvent(state, locker);
+      EventService.finishEvent(state, box);
+      expect(ClueService.hasClue(state, ClueId.CLUE_E)).assertFalse();
+      expect(ClueService.hasClue(state, ClueId.CLUE_F)).assertFalse();
+      expect(EventService.pointFinished(state, play.points[play.points.length - 1])).assertTrue();
+
+      // 重开走廊本章：本章选择清空，杂物箱被连带退回未调查
+      const cleared: number = EventService.resetScene(state, hall);
+      expect(cleared > 1).assertTrue();
+      expect(state.selectRecord.has(EventId.HALL_LOCKER)).assertFalse();
+      expect(state.triggeredEvents.has(EventId.PLAY_BOX)).assertFalse();
+
+      // 重新套话后再查杂物箱，E 与 F 依次到手
+      state.selectRecord.set(EventId.HALL_LOCKER, OptionIds.LOCKER_PROBE);
+      EventService.finishEvent(state, locker);
+      const result: EventResult = EventService.finishEvent(state, box);
+      expect(result.deferred).assertFalse();
+      expect(ClueService.hasClue(state, ClueId.CLUE_E)).assertTrue();
+      expect(ClueService.hasClue(state, ClueId.CLUE_F)).assertTrue();
     });
   });
 }

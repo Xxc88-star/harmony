@@ -1,7 +1,7 @@
 # 迷雾档案 — 校园线索推理与多结局探索 App
 
 HarmonyOS Next ArkTS + ArkUI 单机剧情推理实训项目
-> 单人独立开发，无后端，Preferences 本地存档　|　当前版本 **v1.2.0**
+> 单人独立开发，无后端，Preferences 本地存档　|　当前版本 **v1.3.0**
 
 ## 项目特性
 
@@ -15,6 +15,7 @@ HarmonyOS Next ArkTS + ArkUI 单机剧情推理实训项目
 
 | 版本 | 变更 |
 | --- | --- |
+| v1.3.0 | 点位状态新增「还没查完」（条件未决时不再显示为待调查）；新增「重开本章」：只回退当前场景的点位与选择，并自动退回依赖本章选择的下游点位，错过的线索可重新调查；补充相应单测 |
 | v1.2.0 | 修复先探杂物箱导致线索 E/F 永久丢失的死局；管理员对话支持拿到线索 B 后再次进入；新游戏增加覆盖存档二次确认；色值与计数收敛到 Theme / 常量；看台选项产生真实分支；补充存档序列化与顺序容错单测；移除网页版 |
 | v1.1.0 | 按软件需求说明书实现完整剧情、线索链、结局判定与存档 |
 
@@ -61,7 +62,7 @@ hvigorw --mode module -p product=default -p module=entry@default assembleHap
 
 ## 单元测试
 
-测试位于 `entry/src/test`，覆盖结局判定与线索校验（对应说明书 6.1 用例 1~3）：
+测试位于 `entry/src/test`，共 23 个用例，覆盖结局判定、线索校验、顺序容错与存档序列化（对应说明书 6.1 用例 1~3）：
 
 ```bash
 hvigorw --mode module -p product=default -p module=entry@default test
@@ -78,6 +79,8 @@ hvigorw --mode module -p product=default -p module=entry@default test
 | 持有线索 B 时访问管理员 | 隐藏对话被解锁（对话条数变多） |
 | 管理员对话完成后再点柜台 | `nextInteractionOf()` 返回可重访的 LIB_ADMIN |
 | 存档快照往返 / 非法字段 | 字段完整还原；非法值降级为默认值且不抛异常 |
+| 条件未决的点位 | `pointDeferred()` 为真（显示「还没查完」）；做出相反选择后为假 |
+| 直接质问后重开走廊本章 | 杂物箱被连带退回，重新套话后可再拿 E、F |
 | 提交最终抉择 | 归档标记、结局类型、ENDING_JUDGE 事件均正确 |
 
 结果可用 DevEco 的 Test 面板或 `entry/.test/default/outputs/test/reports/index.html`（覆盖率报告）查看。

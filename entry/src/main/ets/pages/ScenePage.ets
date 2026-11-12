@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { EventId, GameStage, SceneId, clueLabel, sceneName, stageName } from '../model/GameEnums';
+import { EventId, GameStage, SceneId, clueLabel, stageName } from '../model/GameEnums';
 import { ClueInfo, DialogueLine, EventInfo, OptionRule, PointInfo, SceneInfo } from '../model/ConfigModels';
 import { SCENES, findClue, findEvent, findScene, totalPointCount } from '../model/StoryConfig';
 import { GameConstants } from '../model/GameConstants';
@@ -24,6 +24,7 @@ struct ScenePage {
   @State private currentScene: SceneId = SceneId.HALL;
   @State private sceneSubtitle: string = '';
   @State private sceneDesc: string = '';
+  @State private sceneTitle: string = '';
   @State private tabs: SceneTabVM[] = [];
   @State private points: PointVM[] = [];
   @State private clueCount: number = 0;
@@ -32,6 +33,10 @@ struct ScenePage {
   @State private dialog: DialogVM = new DialogVM();
   @State private pickupVisible: boolean = false;
   @State private pickupClues: ClueInfo[] = [];
+  /** 重开本章的二次确认面板 */
+  @State private showSceneReset: boolean = false;
+  /** 已达成结局后不再提供重开本章（避免与结局存档冲突） */
+  @State private canResetScene: boolean = false;
 
   private store: GameStore = GameStore.get();
   private currentEvent: EventInfo | undefined = undefined;
@@ -73,8 +78,10 @@ struct ScenePage {
     }
     this.sceneSubtitle = scene.subtitle;
     this.sceneDesc = scene.description;
+    this.sceneTitle = scene.name;
     this.stageText = stageName(state.stage);
     this.clueCount = ClueService.count(state);
+    this.canResetScene = !state.isFinished;
 
     const tabList: SceneTabVM[] = [];
     for (const item of SCENES) {
@@ -93,6 +100,9 @@ struct ScenePage {
         status = '可再次对话';
       } else if (finished) {
         status = '已调查';
+      } else if (EventService.pointDeferred(state, point)) {
+        // 只差玩家还没做出的选择：区别于「已调查」，提示这里还有东西没拿到
+        status = '还没查完';
       } else if (state.triggeredEvents.has(point.eventIds[0])) {
         status = '可继续调查';
       }
@@ -302,6 +312,24 @@ struct ScenePage {
     }
   }
 
+  /** 重开本章：只把当前场景退回未调查，线索保留 */
+  private resetCurrentScene(): void {
+    const scene: SceneInfo | undefined = findScene(this.currentScene);
+    if (scene === undefined) {
+      return;
+    }
+    this.showSceneReset = false;
+    EventService.resetScene(this.store.state, scene);
+    this.currentEvent = undefined;
+    this.queue = [];
+    this.answered = false;
+    this.dialog.close();
+    EventService.moveToScene(this.store.state, this.currentScene);
+    this.store.save();
+    this.refresh();
+    this.toast('已重开本章：点位回到未调查状态，已获得的线索保留');
+  }
+
   // ---------------- 跳转与提示 ----------------
 
   private openClueBoard(): void {
@@ -359,6 +387,10 @@ struct ScenePage {
 
       if (this.pickupVisible) {
         this.PickupPanel()
+      }
+
+      if (this.showSceneReset) {
+        this.SceneResetPanel()
       }
     }
     .width('100%')
@@ -468,9 +500,19 @@ struct ScenePage {
           .letterSpacing(2)
           .fontColor(Theme.TEXT_DIM)
         Blank()
-        Text(sceneName(this.currentScene))
-          .fontSize(10)
-          .fontColor(Theme.TEXT_DIM)
+        Text('重开本章')
+          .fontSize(11)
+          .fontColor(this.canResetScene ? Theme.TEXT_SUB : Theme.TEXT_DIM)
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .borderRadius(8)
+          .border({ width: 1, color: Theme.LINE })
+          .onClick(() => {
+            if (!this.canResetScene) {
+              this.toast('已经达成结局了，重开本章不会改写结局');
+              return;
+            }
+            this.showSceneReset = true;
+          })
       }
       .width('100%')
       .margin({ top: 22, bottom: 12 })
@@ -635,6 +677,83 @@ struct ScenePage {
       .hitTestBehavior(HitTestMode.Default)
       .transition(TransitionEffect.OPACITY.animation({ duration: 180 })
         .combine(TransitionEffect.translate({ y: 24 }).animation({ duration: 220, curve: Curve.EaseOut })))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 重开本章的二次确认：只回退本章，不动已获得的线索 */
+  @Builder
+  SceneResetPanel() {
+    Stack() {
+      Column() {
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(Theme.OVERLAY)
+      .onClick(() => {
+        this.showSceneReset = false;
+      })
+
+      Column() {
+        Text('重开本章')
+          .fontSize(11)
+          .letterSpacing(3)
+          .fontColor(Theme.ACCENT)
+          .width('100%')
+
+        Text('把「' + this.sceneTitle + '」退回未调查')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .margin({ top: 10 })
+          .width('100%')
+
+        Text('本章的点位会重新变成「待调查」，在这里做过的选择也会清空；'
+          + '因为本章选择而没拿到的线索，可以重新调查一次。已获得的线索不会收回。')
+          .fontSize(13)
+          .lineHeight(22)
+          .fontColor(Theme.TEXT_SUB)
+          .margin({ top: 10 })
+          .width('100%')
+
+        Row() {
+          Text('确认重开本章')
+            .fontSize(14)
+            .fontColor(Theme.ACCENT)
+        }
+        .width('100%')
+        .height(46)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(12)
+        .backgroundColor(Theme.CARD)
+        .border({ width: 1, color: Theme.ACCENT })
+        .margin({ top: 20 })
+        .onClick(() => {
+          this.resetCurrentScene();
+        })
+
+        Row() {
+          Text('取消')
+            .fontSize(14)
+            .fontColor(Theme.TEXT_SUB)
+        }
+        .width('100%')
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .margin({ top: 6 })
+        .onClick(() => {
+          this.showSceneReset = false;
+        })
+      }
+      .width('88%')
+      .padding(22)
+      .borderRadius(18)
+      .backgroundColor(Theme.BG_SOFT)
+      .border({ width: 1, color: Theme.LINE })
+      .hitTestBehavior(HitTestMode.Default)
+      .transition(TransitionEffect.OPACITY.animation({ duration: 180 })
+        .combine(TransitionEffect.scale({ x: 0.94, y: 0.94 }).animation({ duration: 180 })))
     }
     .width('100%')
     .height('100%')

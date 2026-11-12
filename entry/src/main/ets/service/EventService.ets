@@ -214,6 +214,27 @@ export class EventService {
   }
 
   /**
+   * 点位下次调查是否会「暂时查不完」：只差玩家还没做出的选择。
+   * 用于点位状态显示（还没查完），区别于「已调查完」与「条件永久不满足」。
+   */
+  static pointDeferred(state: GameState, point: PointInfo): boolean {
+    const next: EventId | undefined = EventService.nextEventOf(state, point);
+    if (next === undefined) {
+      return false;
+    }
+    const info: EventInfo | undefined = findEvent(next);
+    if (info === undefined || info.grants === undefined) {
+      return false;
+    }
+    for (const grant of info.grants) {
+      if (EventService.grantPending(state, grant)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * 事件结算：标记已触发 -> 按条件发放线索 -> 推进阶段。
    * 按 grants 数组顺序结算，因此「先拿 E 再拿 F」这类链式条件可以成立。
    * 若存在「等待玩家做选择」的线索，则本次不标记完成，允许回到该点位再次调查。
@@ -269,6 +290,54 @@ export class EventService {
     state.isFinished = true;
     state.triggeredEvents.add(EventId.ENDING_JUDGE);
     return ending;
+  }
+
+  /**
+   * 重开本章（只重置当前场景的调查进度）。
+   *
+   * 清空该场景所有事件的已触发标记与选择记录，并把「线索条件依赖本章选择」的其它场景点位
+   * 一并退回未触发状态 —— 否则玩家在本章做了相反选择后，即使重开本章也拿不回那些线索。
+   * 已获得的线索不回收（避免出现「线索板忽然少一条」的困惑）。
+   *
+   * @returns 被退回的事件数量，便于界面提示
+   */
+  static resetScene(state: GameState, scene: SceneInfo): number {
+    const sceneEvents: string[] = [];
+    for (const point of scene.points) {
+      for (const id of point.eventIds) {
+        sceneEvents.push(id);
+      }
+    }
+
+    const targets: string[] = sceneEvents.slice();
+    // 连带重置：线索条件依赖本章选择的其它点位事件
+    for (const other of SCENES) {
+      for (const point of other.points) {
+        for (const id of point.eventIds) {
+          if (targets.indexOf(id) >= 0) {
+            continue;
+          }
+          const info: EventInfo | undefined = findEvent(id);
+          if (info === undefined || info.grants === undefined) {
+            continue;
+          }
+          for (const grant of info.grants) {
+            const cond: ChoiceCondition | undefined = grant.requireChoice;
+            if (cond !== undefined && sceneEvents.indexOf(cond.event) >= 0
+              && !state.collectedClues.has(grant.clue)) {
+              targets.push(id);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    for (const id of targets) {
+      state.triggeredEvents.delete(id);
+      state.selectRecord.delete(id);
+    }
+    return targets.length;
   }
 
   /** 切换场景时同步当前场景到状态机 */
