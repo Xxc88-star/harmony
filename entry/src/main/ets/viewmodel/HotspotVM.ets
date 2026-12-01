@@ -1,5 +1,3 @@
-import { hotspotIcon } from '../model/SceneArt';
-
 /**
  * 热点四态（对应改造方案 3.4 表 6）。
  * 过去这四种状态用文字表达（待调查 / 可继续调查 / 还没查完 / 已调查），
@@ -44,15 +42,5 @@ export class HotspotVM {
     this.h = h;
     this.state = state;
     this.heard = heard;
-  }
-
-  /** 该点位的剪影图标 */
-  icon(): Resource {
-    return hotspotIcon(this.id);
-  }
-
-  /** ForEach 的 key：状态或「已听」标记变化时重建热点 */
-  key(): string {
-    return this.id + '_' + this.state + '_' + (this.heard ? 1 : 0);
   }
 }
