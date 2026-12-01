@@ -1,42 +1,65 @@
 import { common } from '@kit.AbilityKit';
 import { EventId, GameStage, SceneId, clueLabel, stageName } from '../model/GameEnums';
 import { ClueInfo, DialogueLine, EventInfo, OptionRule, PointInfo, SceneInfo } from '../model/ConfigModels';
-import { SCENES, findClue, findEvent, findScene, totalPointCount } from '../model/StoryConfig';
+import { CLUES, HALL_ART, SCENES, findClue, findEvent, findScene, totalPointCount } from '../model/StoryConfig';
+import { SceneArt, HotspotSpec, clueArt } from '../model/SceneArt';
 import { GameConstants } from '../model/GameConstants';
 import { GameState } from '../model/GameState';
 import { GameStore } from '../store/GameStore';
-import { ClueService } from '../service/ClueService';
 import { EventResult, EventService } from '../service/EventService';
 import { DialogOptionVM, DialogVM } from '../viewmodel/DialogVM';
-import { PointVM, SceneTabVM } from '../viewmodel/PointVM';
+import { HotspotState, HotspotVM } from '../viewmodel/HotspotVM';
+import { SceneTabVM } from '../viewmodel/PointVM';
 import { DialogPopup } from '../components/DialogPopup';
+import { ItemBar } from '../components/ItemBar';
+import { SceneStage } from '../components/SceneStage';
 import { Theme } from '../utils/Theme';
 import { Nav } from '../utils/Nav';
 
 /**
- * 探索场景模块（说明书 模块 2、模块 4）：
- * 场景切换（带淡入淡出转场）、调查点位交互与已调查标记、
- * 对话弹窗驱动的分支选项、线索拾取弹窗动画、页面顶部阶段状态提示。
+ * 探索场景模块（说明书 模块 2、模块 4；V2.0 画面化改造）。
+ *
+ * 结构变化：原先的「文字卡片 + 点位列表」换成固定 9:16 的分层舞台，
+ * 7 个点位变成画面上的 7 个百分比坐标热点，HUD（状态条 / 场景标签 / 道具条）
+ * 半透明浮在画面之上。业务逻辑一行未改：点击仍然走 EventService.nextInteractionOf，
+ * 结算仍然走 finishEvent，飞入动画只是根据 grantedClueIds 多做了一段演出。
  */
 @Entry
 @Component
 struct ScenePage {
   @State private currentScene: SceneId = SceneId.HALL;
-  @State private sceneSubtitle: string = '';
-  @State private sceneDesc: string = '';
-  @State private sceneTitle: string = '';
+  @State private art: SceneArt = HALL_ART;
+  @State private hotspots: HotspotVM[] = [];
   @State private tabs: SceneTabVM[] = [];
-  @State private points: PointVM[] = [];
-  @State private clueCount: number = 0;
+  /** 已获得的线索 id，道具条只读渲染 */
+  @State private clueIds: string[] = [];
   @State private stageText: string = '';
+  @State private sceneTitle: string = '';
   @State private contentOpacity: number = 1;
   @State private dialog: DialogVM = new DialogVM();
   @State private pickupVisible: boolean = false;
   @State private pickupClues: ClueInfo[] = [];
+  /** 就地检视：指向 CLUES 的下标，-1 表示关闭 */
+  @State private inspectIndex: number = -1;
   /** 重开本章的二次确认面板 */
   @State private showSceneReset: boolean = false;
   /** 已达成结局后不再提供重开本章（避免与结局存档冲突） */
   @State private canResetScene: boolean = false;
+
+  // ---- 拾取演出 ----
+  /** 飞入信号：变化即触发一次精灵飞行 */
+  @State private flyToken: number = 0;
+  @State private flyCount: number = 0;
+  @State private flyClueIndex: number = 0;
+  /** 本次事件的来源热点，决定精灵从哪里起飞 */
+  @State private activeId: string = '';
+  @State private flying: boolean = false;
+  /** 进入场景的章节卡：场景名 / 副标题 / 描述，2.8 秒后自动收起 */
+  @State private cardVisible: boolean = false;
+  @State private cardTitle: string = '';
+  @State private cardSub: string = '';
+  @State private cardDesc: string = '';
+  @State private cardHint: string = '';
 
   private store: GameStore = GameStore.get();
   private currentEvent: EventInfo | undefined = undefined;
@@ -45,8 +68,15 @@ struct ScenePage {
   private answered: boolean = false;
   /** 线索弹窗关闭后要补的提示（暂未查完 / 漏掉的线索） */
   private pendingTip: string = '';
-  /** 场景切换的淡出定时器，页面销毁时需要清理 */
   private sceneTimer: number = -1;
+  /** 飞入与提示相关的定时器，页面销毁时统一清理 */
+  private fxTimers: number[] = [];
+  /** 已调查点位的点击计数：第 3 次起不再提示（只在内存里） */
+  private repeatTips: Map<string, number> = new Map<string, number>();
+  /** 已给过引导的场景，不重复打扰 */
+  private visited: Set<string> = new Set<string>();
+  /** 章节卡被对话挡住时挂起，对话结束再补 */
+  private pendingCard: boolean = false;
 
   aboutToAppear(): void {
     const ctx: common.Context = getContext(this) as common.Context;
@@ -61,9 +91,10 @@ struct ScenePage {
       clearTimeout(this.sceneTimer);
       this.sceneTimer = -1;
     }
+    this.clearFxTimers();
   }
 
-  /** 从线索板 / 推理页返回时刷新状态条与点位 */
+  /** 从线索板 / 推理页返回时刷新状态条与热点 */
   onPageShow(): void {
     this.refresh();
   }
@@ -76,12 +107,18 @@ struct ScenePage {
     if (scene === undefined) {
       return;
     }
-    this.sceneSubtitle = scene.subtitle;
-    this.sceneDesc = scene.description;
+    if (scene.art !== undefined) {
+      this.art = scene.art;
+    }
     this.sceneTitle = scene.name;
     this.stageText = stageName(state.stage);
-    this.clueCount = ClueService.count(state);
     this.canResetScene = !state.isFinished;
+
+    const ids: string[] = [];
+    state.collectedClues.forEach((id: string) => {
+      ids.push(id);
+    });
+    this.clueIds = ids;
 
     const tabList: SceneTabVM[] = [];
     for (const item of SCENES) {
@@ -91,25 +128,49 @@ struct ScenePage {
     }
     this.tabs = tabList;
 
-    const pointList: PointVM[] = [];
+    const list: HotspotVM[] = [];
     for (const point of scene.points) {
-      const next: EventId | undefined = EventService.nextInteractionOf(state, point);
-      const finished: boolean = EventService.pointFinished(state, point);
-      let status: string = '待调查';
-      if (finished && next !== undefined) {
-        status = '可再次对话';
-      } else if (finished) {
-        status = '已调查';
-      } else if (EventService.pointDeferred(state, point)) {
-        // 只差玩家还没做出的选择：区别于「已调查」，提示这里还有东西没拿到
-        status = '还没查完';
-      } else if (state.triggeredEvents.has(point.eventIds[0])) {
-        status = '可继续调查';
+      const spec: HotspotSpec | undefined = point.hotspot;
+      if (spec === undefined) {
+        continue;
       }
-      // 还有可交互事件的点位保持「未完成」外观，避免玩家误以为没法再点
-      pointList.push(new PointVM(point.id, point.name, point.brief, status, next === undefined, next !== undefined));
+      list.push(new HotspotVM(point.id, point.name, spec.x, spec.y, spec.w, spec.h,
+        this.stateOfPoint(state, point), this.producesNoClue(point)));
     }
-    this.points = pointList;
+    this.hotspots = list;
+  }
+
+  /** 点位四态：与旧版 refresh() 的文字状态一一对应 */
+  private stateOfPoint(state: GameState, point: PointInfo): HotspotState {
+    const next: EventId | undefined = EventService.nextInteractionOf(state, point);
+    if (next === undefined) {
+      return HotspotState.DONE;
+    }
+    if (EventService.pointDeferred(state, point)) {
+      return HotspotState.DEFERRED;
+    }
+    const finished: boolean = EventService.pointFinished(state, point);
+    let touched: boolean = false;
+    for (const id of point.eventIds) {
+      if (state.triggeredEvents.has(id)) {
+        touched = true;
+      }
+    }
+    if (finished || touched) {
+      return HotspotState.CONTINUE;
+    }
+    return HotspotState.IDLE;
+  }
+
+  /** 该点位是否从不产出线索：这类点位用「已听」对勾，而不是「已取走」 */
+  private producesNoClue(point: PointInfo): boolean {
+    for (const id of point.eventIds) {
+      const info: EventInfo | undefined = findEvent(id);
+      if (info !== undefined && info.grants !== undefined && info.grants.length > 0) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** 开场剧情：阶段仍在序幕时自动播放委托事件 */
@@ -118,12 +179,42 @@ struct ScenePage {
     if (state.stage === GameStage.INIT && !state.triggeredEvents.has(EventId.EVENT_START)) {
       this.startEvent(EventId.EVENT_START);
     }
+    this.showSceneCard();
+  }
+
+  /**
+   * 进入场景的章节卡。
+   * 画面化之后，原先那段场景描述如果直接删掉就是内容损失；
+   * 这里把它做成「到达新地点」的一拍：读一次，然后让位给画面。
+   */
+  private showSceneCard(): void {
+    const scene: SceneInfo | undefined = findScene(this.currentScene);
+    if (scene === undefined) {
+      return;
+    }
+    // 序幕对话还在播：等它结束再出场，避免两张卡叠在一起
+    if (this.dialog.active) {
+      this.pendingCard = true;
+      return;
+    }
+    const firstEnter: boolean = this.visited.size === 0;
+    this.visited.add(this.currentScene);
+    this.cardTitle = scene.name;
+    this.cardSub = scene.subtitle;
+    this.cardDesc = scene.description;
+    this.cardHint = firstEnter ? '点画面里发光的地方，把东西拿走' : '';
+    this.cardVisible = true;
+    this.later(() => {
+      this.cardVisible = false;
+    }, 3000);
   }
 
   private switchScene(id: SceneId): void {
     if (id === this.currentScene) {
       return;
     }
+    // 飞行中切场景：立刻结束，避免精灵飞向已经换掉的画面
+    this.cancelFly();
     animateTo({ duration: 110, curve: Curve.EaseIn }, () => {
       this.contentOpacity = 0;
     });
@@ -136,6 +227,7 @@ struct ScenePage {
       animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
         this.contentOpacity = 1;
       });
+      this.showSceneCard();
     }, 120);
   }
 
@@ -154,16 +246,25 @@ struct ScenePage {
     return undefined;
   }
 
-  private tapPoint(vm: PointVM): void {
+  /** 热点点击：逻辑与旧版 tapPoint 完全一致，只多了飞行态保护与已调查分支 */
+  private onHotspotTap(vm: HotspotVM): void {
+    if (this.flying) {
+      return;
+    }
     const point: PointInfo | undefined = this.findPoint(vm.id);
     if (point === undefined) {
       return;
     }
     const next: EventId | undefined = EventService.nextInteractionOf(this.store.state, point);
     if (next === undefined) {
-      this.toast('这里已经调查完了');
+      const seen: number = this.repeatTips.has(vm.id) ? this.repeatTips.get(vm.id) as number : 0;
+      this.repeatTips.set(vm.id, seen + 1);
+      if (seen < 2) {
+        this.toast(vm.heard ? '这里的话已经听完了' : '这里已经调查完了');
+      }
       return;
     }
+    this.activeId = vm.id;
     this.startEvent(next);
   }
 
@@ -221,7 +322,7 @@ struct ScenePage {
       return;
     }
     if (!this.answered) {
-      const rules = EventService.visibleOptions(this.store.state, info);
+      const rules: OptionRule[] = EventService.visibleOptions(this.store.state, info);
       if (rules.length > 0) {
         const vms: DialogOptionVM[] = [];
         for (const rule of rules) {
@@ -264,7 +365,10 @@ struct ScenePage {
     }
   }
 
-  /** 事件结算：线索发放、阶段推进、自动存档 */
+  /**
+   * 事件结算：线索发放、阶段推进、自动存档。
+   * 拾取演出接在结算之后 —— 有线索就从热点飞进道具条，没线索只补一句提示。
+   */
   private completeCurrentEvent(): void {
     const info: EventInfo | undefined = this.currentEvent;
     if (info === undefined) {
@@ -297,10 +401,59 @@ struct ScenePage {
       }
       this.pickupClues = picked;
       this.pendingTip = tip;
-      this.pickupVisible = true;
+      this.playPickupFly(picked);
     } else if (tip.length > 0) {
       this.toast(tip);
     }
+
+    // 序幕对话结束后再补上章节卡
+    if (this.pendingCard) {
+      this.pendingCard = false;
+      this.showSceneCard();
+    }
+  }
+
+  /** 拾取四拍：精灵从热点起飞 -> 落进道具条 -> 入档卡随后出现 */
+  private playPickupFly(picked: ClueInfo[]): void {
+    this.flyClueIndex = this.clueIndexOf(picked[0]);
+    this.flyCount = picked.length;
+    this.flying = true;
+    this.flyToken = this.flyToken + 1;
+    // 单条：460ms 一轮；多条：240ms 一条错峰，留 120ms 收尾
+    const delay: number = picked.length > 1 ? 40 + picked.length * 240 + 120 : 520;
+    this.later(() => {
+      this.flying = false;
+      this.pickupVisible = true;
+    }, delay);
+  }
+
+  private clueIndexOf(clue: ClueInfo): number {
+    for (let i = 0; i < CLUES.length; i++) {
+      if (CLUES[i].id === clue.id) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  private cancelFly(): void {
+    this.clearFxTimers();
+    this.flying = false;
+    this.flyCount = 0;
+    // count 为 0 的信号会让舞台立刻收起飞入精灵
+    this.flyToken = this.flyToken + 1;
+  }
+
+  private clearFxTimers(): void {
+    for (const timer of this.fxTimers) {
+      clearTimeout(timer);
+    }
+    this.fxTimers = [];
+  }
+
+  private later(action: () => void, delay: number): void {
+    const timer: number = setTimeout(action, delay);
+    this.fxTimers.push(timer);
   }
 
   /** 关闭线索入档弹窗：补上结算时被弹窗挡住的那句提示 */
@@ -319,6 +472,7 @@ struct ScenePage {
       return;
     }
     this.showSceneReset = false;
+    this.cancelFly();
     EventService.resetScene(this.store.state, scene);
     this.currentEvent = undefined;
     this.queue = [];
@@ -352,26 +506,58 @@ struct ScenePage {
 
   build() {
     Stack() {
-      Column() {
-        this.TopBar()
+      // 高屏上下余量：同图放大模糊垫底，比纯黑边自然
+      Image(this.art.bg)
+        .width('100%')
+        .height('100%')
+        .objectFit(ImageFit.Cover)
+        .blur(26)
+        .opacity(0.5)
+        .hitTestBehavior(HitTestMode.None)
 
-        Scroll() {
-          Column() {
-            this.SceneTabs()
-            this.SceneCard()
-            this.PointSection()
-            this.BottomActions()
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Theme.BG)
+        .opacity(0.82)
+        .hitTestBehavior(HitTestMode.None)
+
+      // 固定 9:16 舞台：热点只认画布，屏幕适配交给这个容器
+      Stack() {
+        SceneStage({
+          art: this.art,
+          hotspots: this.hotspots,
+          activeId: this.activeId,
+          flyToken: this.flyToken,
+          flyCount: this.flyCount,
+          flyClueIndex: this.flyClueIndex,
+          barHeight: 92,
+          onHotspotTap: (vm: HotspotVM): void => {
+            this.onHotspotTap(vm);
           }
+        })
           .width('100%')
-          .padding({ left: 20, right: 20, bottom: 28 })
+          .height('100%')
           .opacity(this.contentOpacity)
+
+        Column() {
+          this.TopHud()
+          Blank()
+          this.BottomHud()
         }
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .align(Alignment.Top)
+        .width('100%')
+        .height('100%')
+        .padding({ left: 14, right: 14, top: 10, bottom: 12 })
+        .hitTestBehavior(HitTestMode.Transparent)
       }
       .width('100%')
-      .height('100%')
+      .aspectRatio(9 / 16)
+      .constraintSize({ maxWidth: 480 })
+      .clip(true)
+
+      if (this.cardVisible) {
+        this.SceneCard()
+      }
 
       if (this.dialog.active) {
         DialogPopup({
@@ -389,6 +575,10 @@ struct ScenePage {
         this.PickupPanel()
       }
 
+      if (this.inspectIndex >= 0) {
+        this.InspectPanel()
+      }
+
       if (this.showSceneReset) {
         this.SceneResetPanel()
       }
@@ -398,113 +588,39 @@ struct ScenePage {
     .backgroundColor(Theme.BG)
   }
 
+  /** 顶部 HUD：状态条 + 场景切换（半透明浮层，功能与旧版完全一致） */
   @Builder
-  TopBar() {
-    Row() {
-      Text('‹')
-        .fontSize(28)
-        .fontColor(Theme.TEXT)
-        .width(34)
-        .onClick(() => {
-          this.backToHome();
-        })
-
-      Column() {
-        Text(this.stageText)
-          .fontSize(11)
-          .fontColor(Theme.ACCENT)
-        Text('线索 ' + this.clueCount + ' / ' + GameConstants.TOTAL_CLUES + ' · 点位 '
-          + EventService.completedPointCount(this.store.state) + ' / ' + totalPointCount())
-          .fontSize(10)
-          .fontColor(Theme.TEXT_DIM)
-          .margin({ top: 3 })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      .margin({ left: 6 })
-
+  TopHud() {
+    Column() {
       Row() {
-        Text('线索板')
-          .fontSize(12)
-          .fontColor(Theme.ACCENT)
-      }
-      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-      .borderRadius(10)
-      .border({ width: 1, color: Theme.ACCENT })
-      .onClick(() => {
-        this.openClueBoard();
-      })
-    }
-    .width('100%')
-    .padding({ left: 20, right: 20, top: 16, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-  }
+        Text('‹')
+          .fontSize(26)
+          .fontColor(Theme.TEXT)
+          .width(26)
+          .onClick(() => {
+            this.backToHome();
+          })
 
-  @Builder
-  SceneTabs() {
-    Row() {
-      ForEach(this.tabs, (tab: SceneTabVM) => {
         Column() {
-          Text(tab.name)
-            .fontSize(13)
-            .fontColor(tab.active ? Theme.TEXT : Theme.TEXT_DIM)
-            .fontWeight(tab.active ? FontWeight.Medium : FontWeight.Normal)
-          Text(tab.progress)
+          Text(this.stageText)
             .fontSize(10)
-            .fontColor(tab.active ? Theme.ACCENT : Theme.TEXT_DIM)
-            .margin({ top: 4 })
-          Divider()
-            .width(18)
-            .color(tab.active ? Theme.ACCENT : Theme.TRANSPARENT)
-            .margin({ top: 7 })
+            .fontColor(Theme.ACCENT)
+          Text('线索 ' + this.clueIds.length + ' / ' + GameConstants.TOTAL_CLUES + ' · 点位 '
+            + EventService.completedPointCount(this.store.state) + ' / ' + totalPointCount())
+            .fontSize(9)
+            .fontColor(Theme.TEXT_SUB)
+            .margin({ top: 3 })
         }
+        .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        .onClick(() => {
-          this.switchScene(tab.id as SceneId);
-        })
-      }, (tab: SceneTabVM) => tab.id + '_' + tab.active + '_' + tab.progress)
-    }
-    .width('100%')
-    .padding({ top: 6, bottom: 14 })
-  }
+        .margin({ left: 4 })
 
-  @Builder
-  SceneCard() {
-    Column() {
-      Text(this.sceneSubtitle)
-        .fontSize(10)
-        .letterSpacing(2)
-        .fontColor(Theme.TEXT_DIM)
-        .width('100%')
-      Text(this.sceneDesc)
-        .fontSize(13)
-        .lineHeight(23)
-        .fontColor(Theme.TEXT_SUB)
-        .margin({ top: 10 })
-        .width('100%')
-    }
-    .width('100%')
-    .padding(16)
-    .borderRadius(14)
-    .backgroundColor(Theme.BG_SOFT)
-    .border({ width: 1, color: Theme.LINE_SOFT })
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  PointSection() {
-    Column() {
-      Row() {
-        Text('调查点位')
-          .fontSize(11)
-          .letterSpacing(2)
-          .fontColor(Theme.TEXT_DIM)
-        Blank()
-        Text('重开本章')
-          .fontSize(11)
+        Text('重开')
+          .fontSize(10)
           .fontColor(this.canResetScene ? Theme.TEXT_SUB : Theme.TEXT_DIM)
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .borderRadius(8)
+          .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+          .borderRadius(9)
+          .backgroundColor(Theme.HUD)
           .border({ width: 1, color: Theme.LINE })
           .onClick(() => {
             if (!this.canResetScene) {
@@ -513,91 +629,128 @@ struct ScenePage {
             }
             this.showSceneReset = true;
           })
+
+        Text('线索板')
+          .fontSize(10)
+          .fontColor(Theme.ACCENT)
+          .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+          .borderRadius(9)
+          .backgroundColor(Theme.HUD)
+          .border({ width: 1, color: Theme.ACCENT })
+          .margin({ left: 6 })
+          .onClick(() => {
+            this.openClueBoard();
+          })
       }
       .width('100%')
-      .margin({ top: 22, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
 
-      ForEach(this.points, (point: PointVM) => {
-        Row() {
+      Row() {
+        ForEach(this.tabs, (tab: SceneTabVM) => {
           Column() {
-            Row() {
-              Text(point.name)
-                .fontSize(15)
-                .fontColor(point.done ? Theme.TEXT_SUB : Theme.TEXT)
-                .layoutWeight(1)
-              Text(point.status)
-                .fontSize(10)
-                .fontColor(point.done ? Theme.TEXT_DIM : Theme.ACCENT)
-            }
-            .width('100%')
-
-            Text(point.brief)
+            Text(tab.name)
               .fontSize(11)
-              .fontColor(Theme.TEXT_DIM)
-              .margin({ top: 6 })
-              .width('100%')
+              .fontColor(tab.active ? Theme.TEXT : Theme.TEXT_DIM)
+              .fontWeight(tab.active ? FontWeight.Medium : FontWeight.Normal)
+            Text(tab.progress)
+              .fontSize(9)
+              .fontColor(tab.active ? Theme.ACCENT : Theme.TEXT_DIM)
+              .margin({ top: 2 })
+            Divider()
+              .width(16)
+              .color(tab.active ? Theme.ACCENT : Theme.TRANSPARENT)
+              .margin({ top: 4 })
           }
           .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-
-          Text(point.done ? '✓' : '›')
-            .fontSize(17)
-            .fontColor(point.done ? Theme.OK : Theme.ACCENT)
-            .margin({ left: 12 })
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(14)
-        .backgroundColor(point.done ? Theme.CARD_DONE : Theme.CARD)
-        .border({ width: 1, color: point.done ? Theme.LINE_SOFT : Theme.LINE })
-        .margin({ bottom: 10 })
-        .onClick(() => {
-          this.tapPoint(point);
-        })
-      }, (point: PointVM) => point.id + '_' + point.status)
+          .onClick(() => {
+            this.switchScene(tab.id as SceneId);
+          })
+        }, (tab: SceneTabVM) => tab.id + '_' + tab.active + '_' + tab.progress)
+      }
+      .width('100%')
+      .margin({ top: 8 })
+      .padding({ top: 5, bottom: 2 })
+      .borderRadius(12)
+      .backgroundColor(Theme.HUD)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
   }
 
+  /** 底部 HUD：道具条（只读，点击已获得的格子就地检视） */
   @Builder
-  BottomActions() {
-    Row() {
-      Row() {
-        Text('线索板')
-          .fontSize(14)
-          .fontColor(Theme.TEXT_SUB)
-      }
-      .layoutWeight(1)
-      .height(48)
-      .justifyContent(FlexAlign.Center)
-      .borderRadius(13)
-      .backgroundColor(Theme.CARD)
-      .border({ width: 1, color: Theme.LINE })
-      .onClick(() => {
-        this.openClueBoard();
-      })
-
-      Row() {
-        Text('进入推理')
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Theme.TEXT_ON_ACCENT)
-      }
-      .layoutWeight(1)
-      .height(48)
-      .justifyContent(FlexAlign.Center)
-      .borderRadius(13)
-      .backgroundColor(Theme.ACCENT)
-      .margin({ left: 12 })
-      .onClick(() => {
+  BottomHud() {
+    ItemBar({
+      clueIds: this.clueIds,
+      total: GameConstants.TOTAL_CLUES,
+      pulse: this.flyToken,
+      onInspect: (clue: ClueInfo): void => {
+        this.inspectIndex = this.clueIndexOf(clue);
+      },
+      onReason: (): void => {
         this.goReason();
-      })
-    }
-    .width('100%')
-    .margin({ top: 22 })
+      }
+    })
   }
 
+  /** 章节卡：进入场景时读一次描述，轻触可提前收起 */
+  @Builder
+  SceneCard() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Theme.OVERLAY)
+        .onClick(() => {
+          this.cardVisible = false;
+        })
+
+      Column() {
+        Text(this.cardSub)
+          .fontSize(10)
+          .letterSpacing(2)
+          .fontColor(Theme.ACCENT)
+
+        Text(this.cardTitle)
+          .fontSize(26)
+          .fontWeight(FontWeight.Bold)
+          .letterSpacing(3)
+          .fontColor(Theme.TEXT)
+          .margin({ top: 12 })
+
+        Divider()
+          .width(36)
+          .color(Theme.ACCENT)
+          .margin({ top: 18, bottom: 18 })
+
+        Text(this.cardDesc)
+          .fontSize(13)
+          .lineHeight(24)
+          .textAlign(TextAlign.Center)
+          .fontColor(Theme.TEXT_SUB)
+
+        if (this.cardHint.length > 0) {
+          Text(this.cardHint)
+            .fontSize(11)
+            .fontColor(Theme.TEXT_DIM)
+            .margin({ top: 18 })
+        }
+      }
+      .width('82%')
+      .padding({ left: 24, right: 24, top: 30, bottom: 30 })
+      .alignItems(HorizontalAlign.Center)
+      .hitTestBehavior(HitTestMode.Default)
+      .onClick(() => {
+        this.cardVisible = false;
+      })
+      .transition(TransitionEffect.OPACITY.animation({ duration: 320 })
+        .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }).animation({ duration: 320 })))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 入档卡：保留原实现，只把入场方向改成正下方滑入，并补上线索缩略图 */
   @Builder
   PickupPanel() {
     Stack() {
@@ -627,27 +780,42 @@ struct ScenePage {
         ForEach(this.pickupClues, (clue: ClueInfo) => {
           Column() {
             Row() {
-              Text(clueLabel(clue.id))
-                .fontSize(12)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(Theme.ACCENT)
-                .width(22)
-              Text(clue.name)
-                .fontSize(14)
-                .fontColor(Theme.TEXT)
-                .layoutWeight(1)
+              Image(clueArt(clue.id))
+                .width(44)
+                .height(44)
+                .borderRadius(8)
+                .objectFit(ImageFit.Cover)
+                .border({ width: 1, color: Theme.LINE })
+
+              Column() {
+                Row() {
+                  Text(clueLabel(clue.id))
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Theme.ACCENT)
+                    .width(22)
+                  Text(clue.name)
+                    .fontSize(14)
+                    .fontColor(Theme.TEXT)
+                    .layoutWeight(1)
+                }
+                .width('100%')
+
+                Text(clue.description)
+                  .fontSize(12)
+                  .lineHeight(20)
+                  .fontColor(Theme.TEXT_SUB)
+                  .margin({ top: 6 })
+                  .width('100%')
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+              .margin({ left: 12 })
             }
             .width('100%')
-
-            Text(clue.description)
-              .fontSize(12)
-              .lineHeight(21)
-              .fontColor(Theme.TEXT_SUB)
-              .margin({ top: 8 })
-              .width('100%')
+            .alignItems(VerticalAlign.Top)
           }
           .width('100%')
-          .alignItems(HorizontalAlign.Start)
           .padding(14)
           .borderRadius(12)
           .backgroundColor(Theme.CARD)
@@ -676,7 +844,77 @@ struct ScenePage {
       .border({ width: 1, color: Theme.LINE })
       .hitTestBehavior(HitTestMode.Default)
       .transition(TransitionEffect.OPACITY.animation({ duration: 180 })
-        .combine(TransitionEffect.translate({ y: 24 }).animation({ duration: 220, curve: Curve.EaseOut })))
+        .combine(TransitionEffect.translate({ y: 40 }).animation({ duration: 240, curve: Curve.EaseOut })))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 就地检视（没有拖拽时，「再看一眼」的唯一出口） */
+  @Builder
+  InspectPanel() {
+    Stack() {
+      Column() {
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(Theme.OVERLAY)
+      .onClick(() => {
+        this.inspectIndex = -1;
+      })
+
+      Column() {
+        Text('就地检视')
+          .fontSize(11)
+          .letterSpacing(3)
+          .fontColor(Theme.ACCENT)
+          .width('100%')
+
+        Image(clueArt(CLUES[this.inspectIndex].id))
+          .width(150)
+          .height(150)
+          .borderRadius(14)
+          .objectFit(ImageFit.Cover)
+          .border({ width: 1, color: Theme.LINE })
+          .margin({ top: 14 })
+
+        Text(clueLabel(CLUES[this.inspectIndex].id) + '　' + CLUES[this.inspectIndex].name)
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .margin({ top: 14 })
+
+        Text(CLUES[this.inspectIndex].description)
+          .fontSize(13)
+          .lineHeight(22)
+          .fontColor(Theme.TEXT_SUB)
+          .width('100%')
+          .margin({ top: 10 })
+
+        Text('收好')
+          .fontSize(14)
+          .fontColor(Theme.TEXT_SUB)
+          .width('100%')
+          .height(44)
+          .textAlign(TextAlign.Center)
+          .borderRadius(12)
+          .backgroundColor(Theme.CARD)
+          .border({ width: 1, color: Theme.LINE })
+          .margin({ top: 18 })
+          .onClick(() => {
+            this.inspectIndex = -1;
+          })
+      }
+      .width('86%')
+      .padding(22)
+      .borderRadius(18)
+      .backgroundColor(Theme.BG_SOFT)
+      .border({ width: 1, color: Theme.LINE })
+      .alignItems(HorizontalAlign.Start)
+      .hitTestBehavior(HitTestMode.Default)
+      .transition(TransitionEffect.OPACITY.animation({ duration: 160 })
+        .combine(TransitionEffect.scale({ x: 0.94, y: 0.94 }).animation({ duration: 180 })))
     }
     .width('100%')
     .height('100%')

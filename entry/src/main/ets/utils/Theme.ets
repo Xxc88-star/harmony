@@ -47,4 +47,12 @@ export class Theme {
   static readonly SHADOW: string = '#80000000';
   /** 全透明（用于隐藏分隔线） */
   static readonly TRANSPARENT: string = '#00000000';
+  /** 舞台上方暗角（压住亮部，给状态条让出对比） */
+  static readonly SCRIM_TOP: string = '#CC04060A';
+  /** 舞台下方暗角（道具条区域） */
+  static readonly SCRIM_BOTTOM: string = '#E604060A';
+  /** 热点呼吸光晕 */
+  static readonly GLOW: string = '#3DE4B45C';
+  /** 悬浮 HUD 的底色（半透明） */
+  static readonly HUD: string = '#B3101520';
 }

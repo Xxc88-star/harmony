@@ -1,4 +1,5 @@
 import { ClueId, EndingType, EventId, SceneId } from './GameEnums';
+import { HotspotSpec, SceneArt } from './SceneArt';
 
 /**
  * 静态配置模型。
@@ -58,6 +59,11 @@ export interface PointInfo {
   name: string;
   brief: string;
   eventIds: EventId[];
+  /**
+   * 画面化热点（V2.0）：相对 1080×1920 画布的百分比坐标。
+   * 缺省时该点位只出现在兜底列表里，不影响业务判定。
+   */
+  hotspot?: HotspotSpec;
 }
 
 /** 场景配置（说明书 3.1.2） */
@@ -67,6 +73,8 @@ export interface SceneInfo {
   subtitle: string;
   description: string;
   points: PointInfo[];
+  /** 场景美术（V2.0）：底图与可选叠加层 */
+  art?: SceneArt;
 }
 
 /** 线索基础信息（说明书 3.4.3 ClueInfo） */

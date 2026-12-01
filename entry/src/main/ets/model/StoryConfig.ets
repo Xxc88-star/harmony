@@ -1,6 +1,7 @@
 import { ClueId, EndingType, EventId, SceneId } from './GameEnums';
 import { ClueInfo, DialogueLine, EndingText, EventInfo, OptionRule, PointInfo, SceneInfo } from './ConfigModels';
 import { OptionIds } from './GameConstants';
+import { SceneArt } from './SceneArt';
 
 /**
  * 静态剧情配置层：场景、线索、事件与结局文案。
@@ -22,30 +23,60 @@ export const REASON_INTRO: string =
   '你把所有线索摊在桌面上，按时间顺序重新排列。窗台上的碎片、登记单上的笔迹、柜台上那行潦草的签名——它们之间还差一道能把彼此连起来的缝隙。';
 
 /** 场景配置（说明书 3.1.2 可探索场景与调查点位） */
+
+/**
+ * 场景美术资源（V2.0 画面化）。
+ * 背景固定 1080×1920；中景层必须与背景同画布、同坐标系，否则门缝光对不上门。
+ */
+export const HALL_ART: SceneArt = {
+  bg: $r('app.media.scene_hall_bg'),
+  mid: $r('app.media.layer_hall'),
+  ambient: 'dust',
+  focusY: 0.55
+};
+
+export const LIB_ART: SceneArt = {
+  bg: $r('app.media.scene_lib_bg'),
+  mid: $r('app.media.layer_lib'),
+  ambient: 'dust',
+  focusY: 0.5
+};
+
+export const PLAY_ART: SceneArt = {
+  bg: $r('app.media.scene_play_bg'),
+  mid: $r('app.media.layer_play'),
+  ambient: 'dust',
+  focusY: 0.5
+};
+
 export const SCENES: SceneInfo[] = [
   {
     id: SceneId.HALL,
     name: '教学楼走廊',
     subtitle: '案发地 · 三层东侧',
     description: '广播站的门虚掩着，锁舌上有新鲜的划痕。走廊尽头的窗子没关严，风把灰尘吹成一道斜线，正好落在窗台上。',
+    art: HALL_ART,
     points: [
       {
         id: 'p_hall_door',
         name: '广播站门口',
         brief: '门虚掩着，里面一片漆黑',
-        eventIds: [EventId.HALL_TALK1]
+        eventIds: [EventId.HALL_TALK1],
+        hotspot: { x: 9, y: 17, w: 31, h: 52 }
       },
       {
         id: 'p_hall_window',
         name: '窗台',
         brief: '窗没关严，灰上有压痕',
-        eventIds: [EventId.HALL_WINDOW]
+        eventIds: [EventId.HALL_WINDOW],
+        hotspot: { x: 65, y: 35, w: 17, h: 22 }
       },
       {
         id: 'p_hall_locker',
         name: '储物柜',
         brief: '最下面一格没上锁',
-        eventIds: [EventId.HALL_LOCKER]
+        eventIds: [EventId.HALL_LOCKER],
+        hotspot: { x: 86, y: 30, w: 14, h: 44 }
       }
     ]
   },
@@ -54,18 +85,21 @@ export const SCENES: SceneInfo[] = [
     name: '图书馆',
     subtitle: '二层 · 借阅与自习区',
     description: '午后的图书馆安静得能听见翻页声。管理员柜台后的登记本摊开着，一摞旧期刊把借阅单压在最下面。',
+    art: LIB_ART,
     points: [
       {
         id: 'p_lib_table',
         name: '阅览桌',
         brief: '摊开的书与一摞旧期刊',
-        eventIds: [EventId.LIB_TABLE]
+        eventIds: [EventId.LIB_TABLE],
+        hotspot: { x: 0, y: 63, w: 45, h: 24 }
       },
       {
         id: 'p_lib_counter',
         name: '管理员柜台',
         brief: '登记本与借阅单都在这儿',
-        eventIds: [EventId.LIB_ADMIN, EventId.LIB_COUNTER]
+        eventIds: [EventId.LIB_ADMIN, EventId.LIB_COUNTER],
+        hotspot: { x: 55, y: 53, w: 45, h: 27 }
       }
     ]
   },
@@ -74,18 +108,21 @@ export const SCENES: SceneInfo[] = [
     name: '操场看台',
     subtitle: '操场西侧 · 看台与器材区',
     description: '看台上零零散散坐着几个人。台阶下的杂物箱没锁，铁皮被太阳晒得发烫，掀开时会扬起一层白灰。',
+    art: PLAY_ART,
     points: [
       {
         id: 'p_play_step',
         name: '看台台阶',
         brief: '最高几排坐着体育生',
-        eventIds: [EventId.PLAY_STEP]
+        eventIds: [EventId.PLAY_STEP],
+        hotspot: { x: 8, y: 30, w: 42, h: 30 }
       },
       {
         id: 'p_play_box',
         name: '杂物箱',
         brief: '没锁的铁皮箱，落满灰',
-        eventIds: [EventId.PLAY_BOX]
+        eventIds: [EventId.PLAY_BOX],
+        hotspot: { x: 55, y: 52, w: 42, h: 31 }
       }
     ]
   }
