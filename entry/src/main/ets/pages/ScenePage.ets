@@ -19,7 +19,7 @@ import { Nav } from '../utils/Nav';
 /**
  * 探索场景模块（说明书 模块 2、模块 4；V2.0 画面化改造）。
  *
- * 结构变化：原先的「文字卡片 + 点位列表」换成固定 9:16 的分层舞台，
+ * 结构变化：原先的「文字卡片 + 点位列表」换成铺满全屏的分层舞台，
  * 7 个点位变成画面上的 7 个百分比坐标热点，HUD（状态条 / 场景标签 / 道具条）
  * 半透明浮在画面之上。业务逻辑一行未改：点击仍然走 EventService.nextInteractionOf，
  * 结算仍然走 finishEvent，飞入动画只是根据 grantedClueIds 多做了一段演出。
@@ -506,23 +506,7 @@ struct ScenePage {
 
   build() {
     Stack() {
-      // 高屏上下余量：同图放大模糊垫底，比纯黑边自然
-      Image(this.art.bg)
-        .width('100%')
-        .height('100%')
-        .objectFit(ImageFit.Cover)
-        .blur(26)
-        .opacity(0.5)
-        .hitTestBehavior(HitTestMode.None)
-
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(Theme.BG)
-        .opacity(0.82)
-        .hitTestBehavior(HitTestMode.None)
-
-      // 固定 9:16 舞台：热点只认画布，屏幕适配交给这个容器
+      // 整屏舞台：底图 Cover 铺满，不再锁 9:16，避免长屏上下留黑边
       Stack() {
         SceneStage({
           art: this.art,
@@ -551,8 +535,7 @@ struct ScenePage {
         .hitTestBehavior(HitTestMode.Transparent)
       }
       .width('100%')
-      .aspectRatio(9 / 16)
-      .constraintSize({ maxWidth: 480 })
+      .height('100%')
       .clip(true)
 
       if (this.cardVisible) {

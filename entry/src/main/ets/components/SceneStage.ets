@@ -1,4 +1,4 @@
-import { SceneArt, clueArtByIndex, hotspotIcon } from '../model/SceneArt';
+import { ART_CANVAS_H, ART_CANVAS_W, ART_INSET_Y, SceneArt, clueArtByIndex, hotspotIcon } from '../model/SceneArt';
 import { HotspotState, HotspotVM } from '../viewmodel/HotspotVM';
 import { Theme } from '../utils/Theme';
 
@@ -7,8 +7,11 @@ import { Theme } from '../utils/Theme';
  * L0 背景 -> L1 中景 -> 暗角 -> L3 热点 -> L4 反馈（空点波纹 / 飞入精灵）。
  * L5 HUD 由调用方以兄弟节点叠在舞台之上，这样 HUD 与画面永远同一坐标系。
  *
- * 舞台尺寸由容器决定（9:16），热点按百分比换算成 vp，
- * 因此坐标一次校准、全机型有效。
+ * 铺满策略（V2.1）：舞台直接占满整屏，底图 Cover 铺底，不再锁 9:16 ——
+ * 那样在 19.5:9 的手机上上下会留黑边。图片按 Cover 放大后左右/上下会有裁切，
+ * 所以热点不能按"舞台百分比"定位，必须按"图片实际绘制矩形"定位：
+ * 先算出 drawX/drawY/drawW/drawH，再把画布百分比换算成 vp。
+ * 这样无论屏幕多长、有没有裁切，热点始终贴在画面里的物体上。
  */
 @Component
 export struct SceneStage {
@@ -27,6 +30,8 @@ export struct SceneStage {
 
   @State private stageW: number = 360;
   @State private stageH: number = 640;
+  /** 量到真实尺寸前不放热点，避免首帧按默认值摆一次再跳位 */
+  @State private measured: boolean = false;
   /** 呼吸光晕强度，进入场景后呼吸三次即停 */
   @State private breath: number = 0.14;
   /** 空点波纹 */
@@ -58,13 +63,56 @@ export struct SceneStage {
     this.cancelFly();
   }
 
+  // ---------------- 坐标换算 ----------------
+
+  /** 底图按 Cover 铺满舞台的缩放比 */
+  private drawScale(): number {
+    return Math.max(this.stageW / ART_CANVAS_W, this.stageH / ART_CANVAS_H);
+  }
+
+  /** 底图实际绘制宽高（Cover 会超出舞台，超出部分被裁掉） */
+  private drawW(): number {
+    return ART_CANVAS_W * this.drawScale();
+  }
+
+  private drawH(): number {
+    return ART_CANVAS_H * this.drawScale();
+  }
+
+  /** 绘制矩形左上角：Cover 是居中裁切的，所以两端对称偏移 */
+  private drawX(): number {
+    return (this.stageW - this.drawW()) / 2;
+  }
+
+  private drawY(): number {
+    return (this.stageH - this.drawH()) / 2;
+  }
+
+  /** 原图内容区（1080×1920）在屏幕上的矩形：热点百分比就是相对它写的 */
+  private artTop(): number {
+    return this.drawY() + this.drawH() * ART_INSET_Y;
+  }
+
+  private artH(): number {
+    return this.drawH() * (1 - 2 * ART_INSET_Y);
+  }
+
   /** 画布百分比 -> 舞台 vp */
   private px(percent: number): number {
-    return this.stageW * percent / 100;
+    return this.drawX() + this.drawW() * percent / 100;
   }
 
   private py(percent: number): number {
-    return this.stageH * percent / 100;
+    return this.artTop() + this.artH() * percent / 100;
+  }
+
+  /** 宽度 / 高度换算单独一套：不能复用 px/py，否则会把偏移量算进尺寸 */
+  private wPx(percent: number): number {
+    return this.drawW() * percent / 100;
+  }
+
+  private hPx(percent: number): number {
+    return this.artH() * percent / 100;
   }
 
   private findHotspot(id: string): HotspotVM | undefined {
@@ -190,9 +238,11 @@ export struct SceneStage {
         })
         .hitTestBehavior(HitTestMode.None)
 
-      ForEach(this.hotspots, (hs: HotspotVM) => {
-        this.Hotspot(hs)
-      }, (hs: HotspotVM) => hs.id + '_' + hs.state + '_' + (hs.heard ? 1 : 0))
+      if (this.measured) {
+        ForEach(this.hotspots, (hs: HotspotVM) => {
+          this.Hotspot(hs)
+        }, (hs: HotspotVM) => hs.id + '_' + hs.state + '_' + (hs.heard ? 1 : 0))
+      }
 
       if (this.rippleOn) {
         Circle()
@@ -224,6 +274,7 @@ export struct SceneStage {
     .onAreaChange((oldArea: Area, newArea: Area) => {
       this.stageW = newArea.width as number;
       this.stageH = newArea.height as number;
+      this.measured = true;
     })
     .onClick((event: ClickEvent) => {
       this.playRipple(event.x, event.y);
@@ -277,8 +328,8 @@ export struct SceneStage {
           .margin({ top: this.iconSize(hs) * 0.42 + 10 })
       }
     }
-    .width(this.px(hs.w))
-    .height(this.py(hs.h))
+    .width(this.wPx(hs.w))
+    .height(this.hPx(hs.h))
     .position({ x: this.px(hs.x), y: this.py(hs.y) })
     .onClick(() => {
       if (hs.state === HotspotState.DONE) {
@@ -290,7 +341,7 @@ export struct SceneStage {
 
   /** 图标边长：跟热点短边走，限幅 34–68vp，小屏也不糊、大屏不压画面 */
   private iconSize(hs: HotspotVM): number {
-    const size: number = Math.min(this.px(hs.w), this.py(hs.h)) * 0.46;
+    const size: number = Math.min(this.wPx(hs.w), this.hPx(hs.h)) * 0.46;
     return Math.max(34, Math.min(68, size));
   }
 

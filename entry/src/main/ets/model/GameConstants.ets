@@ -6,7 +6,7 @@ export class GameConstants {
   static readonly STORE_NAME: string = 'mystery_archive_store';
   /** 存档键名 */
   static readonly SAVE_KEY: string = 'game_save_v1';
-  static readonly APP_VERSION: string = 'V2.0';
+  static readonly APP_VERSION: string = 'V2.1';
   static readonly APP_SUBTITLE: string = '校园线索推理与多结局探索';
   static readonly TOTAL_CLUES: number = 6;
 }
